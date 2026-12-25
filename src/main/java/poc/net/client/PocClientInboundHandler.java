@@ -1,6 +1,7 @@
 package poc.net.client;
 
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +26,50 @@ public class PocClientInboundHandler extends ChannelInboundHandlerAdapter {
 
 	public PocClientInboundHandler(PocClientContext clientContext) {
 		this.clientContext = clientContext;
+	}
+
+	class HealthCheckTask implements Runnable {
+
+		private final Logger log = LoggerFactory.getLogger(HealthCheckTask.class);
+
+		private final ChannelHandlerContext ctx;
+
+		HealthCheckTask(ChannelHandlerContext ctx) {
+			this.ctx = ctx;
+		}
+
+		@Override
+		public void run() {
+			Message req = new Message();
+			req.setId("1");
+			req.setType(Message.Type.SYSTEM);
+			req.setSubtype(Message.Subtype.REQUEST);
+			req.setContent("Ping");
+/*
+			try {
+//				send(req);
+			} catch (InterruptedException e) {
+				log.warn("Health check task interrupted");
+				Thread.currentThread().interrupt();
+			}
+			*/
+		}
+
+	}
+
+	@Override
+	public void channelActive(ChannelHandlerContext ctx) throws Exception {
+		if (clientContext.healthCheckEnabled) {
+			log.info("Health check enabled, scheduling health check task");
+			clientContext.execGroup.scheduleWithFixedDelay(new HealthCheckTask(ctx),
+					PocClient.HEALTH_CHECK_INTERVAL_SEC, PocClient.HEALTH_CHECK_INTERVAL_SEC, TimeUnit.SECONDS);
+		}
+	}
+
+	@Override
+	public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+		// TODO Auto-generated method stub
+		super.channelInactive(ctx);
 	}
 
 	@Override

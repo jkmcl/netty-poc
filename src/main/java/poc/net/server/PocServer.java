@@ -7,7 +7,8 @@ import org.slf4j.LoggerFactory;
 
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.EventLoopGroup;
-import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.MultiThreadIoEventLoopGroup;
+import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import poc.net.Message;
 
@@ -19,7 +20,7 @@ public class PocServer {
 
 	private PocServerConfig config = new PocServerConfig();
 
-	private PocServerContext context = new PocServerContext();
+	private final PocServerContext context = new PocServerContext();
 
 	private EventLoopGroup parentGroup = null;
 
@@ -34,8 +35,8 @@ public class PocServer {
 	}
 
 	public void start() throws InterruptedException {
-		parentGroup = new NioEventLoopGroup(1);
-		childGroup = new NioEventLoopGroup();
+		parentGroup = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
+		childGroup = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
 		ServerBootstrap b = new ServerBootstrap();
 		b.group(parentGroup, childGroup);
 		b.channel(NioServerSocketChannel.class);

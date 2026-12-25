@@ -1,18 +1,16 @@
 package poc.net.client;
 
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.Channel;
-import io.netty.channel.EventLoopGroup;
-import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.MultiThreadIoEventLoopGroup;
+import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.util.concurrent.DefaultEventExecutorGroup;
-import io.netty.util.concurrent.EventExecutorGroup;
 import poc.net.Message;
 import poc.net.Message.Type;
 import poc.net.MessageMapper;
@@ -24,38 +22,30 @@ public class PocClient {
 
 	public static final int REQUEST_TIMEOUT_SEC = 3;
 
+	public static final int RECONNECT_INTERVAL_SEC = 10;
+
 	private final Logger log = LoggerFactory.getLogger(PocClient.class);
 
-	private EventLoopGroup loopGroup = null;
-
-	private EventExecutorGroup execGroup = null;
-
 	private Channel channel = null;
-
-	private boolean healthCheckEnabled = true;
 
 	private final PocClientContext clientContext = new PocClientContext();
 
 	private final MessageMapper mapper = new MessageMapper();
 
 	public void setHealthCheckEnabled(boolean healthCheckEnabled) {
-		this.healthCheckEnabled = healthCheckEnabled;
+		clientContext.healthCheckEnabled = healthCheckEnabled;
 	}
 
 	public void connect(String host, int port) throws InterruptedException {
-		loopGroup = new NioEventLoopGroup();
-		execGroup = new DefaultEventExecutorGroup(2); // for the timeout tasks
+		clientContext.loopGroup = new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
+		clientContext.execGroup = new DefaultEventExecutorGroup(2); // for the timeout tasks
 		Bootstrap b = new Bootstrap();
-		b.group(loopGroup);
+		b.group(clientContext.loopGroup);
 		b.channel(NioSocketChannel.class);
 		b.handler(new PocClientInitializer(clientContext));
 
 		channel = b.connect(host, port).sync().channel();
-
-		if (healthCheckEnabled) {
-			log.info("Health check enabled, scheduling health check task");
-			execGroup.scheduleWithFixedDelay(new HealthCheckTask(), HEALTH_CHECK_INTERVAL_SEC, HEALTH_CHECK_INTERVAL_SEC, TimeUnit.SECONDS);
-		}
+		log.info("Connected. Netty Channel ID: {}", channel.id());
 	}
 
 	public Message send(Message message) throws InterruptedException {
@@ -66,7 +56,7 @@ public class PocClient {
 		channel.writeAndFlush(mapper.toString(message)).sync();
 
 		log.debug("Adding read timeout handler");
-		channel.pipeline().addBefore(execGroup, PocClientInboundHandler.NAME, msgTypeStr, new PocResponseTimeoutHandler(msgType, REQUEST_TIMEOUT_SEC));
+		channel.pipeline().addBefore(PocClientInboundHandler.NAME, msgTypeStr, new PocResponseTimeoutHandler(msgType, REQUEST_TIMEOUT_SEC));
 
 		log.debug("Waiting for response from server");
 		Optional<Message> optionalRes = msgType.equals(Type.SYSTEM) ? clientContext.sysMsgQueue.take() : clientContext.bizMsgQueue.take();
@@ -79,40 +69,18 @@ public class PocClient {
 	}
 
 	public void stop() throws InterruptedException {
-		if (execGroup != null) {
-			log.info("Shutting down event execution group");
-			execGroup.shutdownGracefully().sync();
-			log.info("event execution group shut down");
-			execGroup = null;
-		}
-		if (loopGroup != null) {
+		if (clientContext.loopGroup != null) {
 			log.info("Shutting down event loop group");
-			loopGroup.shutdownGracefully().sync();
+			clientContext.loopGroup.shutdownGracefully().sync();
 			log.info("Event loop group shut down");
-			loopGroup = null;
+			clientContext.loopGroup = null;
+		}
+		if (clientContext.execGroup != null) {
+			log.info("Shutting down event execution group");
+			clientContext.execGroup.shutdownGracefully().sync();
+			log.info("event execution group shut down");
+			clientContext.execGroup = null;
 		}
 	}
-
-	public class HealthCheckTask implements Runnable {
-
-		private Logger log = LoggerFactory.getLogger(HealthCheckTask.class);
-
-		@Override
-		public void run() {
-			Message req = new Message();
-			req.setId("1");
-			req.setType(Message.Type.SYSTEM);
-			req.setSubtype(Message.Subtype.REQUEST);
-			req.setContent("Ping");
-			try {
-				send(req);
-			} catch (InterruptedException e) {
-				log.warn("Health check task interrupted");
-				Thread.currentThread().interrupt();
-			}
-		}
-
-	}
-
 
 }
